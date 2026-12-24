@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.11"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest tests -q
+      - run: python tools/quality_gate.py
+
+  wheel-smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.11"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install --upgrade pip build
+      - run: python -m build --wheel
+      - run: python -m venv /tmp/chimera-wheel-venv
+      - run: /tmp/chimera-wheel-venv/bin/pip install dist/*.whl
+      - name: Smoke-test the installed wheel outside the checkout
+        working-directory: /tmp
+        run: |
+          /tmp/chimera-wheel-venv/bin/python -m chimera --help
+          /tmp/chimera-wheel-venv/bin/python - <<'PY'
+          import json
+          from importlib import metadata, resources
+
+          package = resources.files("chimera.resources")
+          assert package.joinpath("RewriteRule.csv").read_bytes()
+          json.loads(
+              package.joinpath("histfuzz", "manifest.json").read_text(encoding="utf-8")
+          )
+
+          entry_points = metadata.entry_points()
+          for group, name in (
+              ("chimera.case_producers", "histfuzz"),
+              ("chimera.case_producers", "once4all"),
+              ("chimera.case_producers", "aries"),
+              ("chimera.generator_providers", "packaged"),
+          ):
+              entries = (
+                  entry_points.select(group=group)
+                  if hasattr(entry_points, "select")
+                  else entry_points.get(group, [])
+              )
+              assert any(item.name == name for item in entries), (group, name)
+              for item in entries:
+                  item.load()
+          PY

@@ -1,1 +1,5 @@
 *.pyc
+/.claude
+/.codex
+/build
+*.egg-info/
